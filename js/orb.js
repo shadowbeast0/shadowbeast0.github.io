@@ -85,7 +85,7 @@ export async function startOrb(state) {
     return;
   }
   const small = innerWidth < 760;
-  const dpr = state.lite ? 1 : Math.min(devicePixelRatio, small ? 1.5 : 2);
+  const dpr = state.lite ? 1 : Math.min(devicePixelRatio, 1.5);
   renderer.setPixelRatio(dpr);
   renderer.autoClear = false;
 
@@ -101,6 +101,11 @@ export async function startOrb(state) {
     uSplit: { value: 0 },
     uL1: { value: new THREE.Vector2(0.2, 0.4) },
     uL2: { value: new THREE.Vector2(0.4, 0.6) },
+    uProg: { value: state.reduced ? 1 : 0 },
+    uTime: { value: 0 },
+    uMouse: { value: new THREE.Vector2(-9, -9) },
+    uVel: { value: 0 },
+    uAspect: { value: 1 },
   };
   const bgScene = new THREE.Scene();
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -117,29 +122,46 @@ export async function startOrb(state) {
         uniform float uSplit;
         uniform vec2 uL1;
         uniform vec2 uL2;
+        uniform float uProg;
+        uniform float uTime;
+        uniform vec2 uMouse;
+        uniform float uVel;
+        uniform float uAspect;
         varying vec2 vUv;
+        vec4 ink(vec2 s, vec2 band) {
+          float yy = 1.0 - s.y;
+          return (yy >= band.x && yy <= band.y) ? texture2D(uTex, s) : vec4(0.0);
+        }
+        vec4 liquid(vec2 s, vec2 band) {
+          vec2 d = (vUv - uMouse) * vec2(uAspect, 1.0);
+          float r = length(d);
+          float fall = exp(-r * 5.0) * uVel;
+          if (fall < 0.002) return ink(s, band);
+          float wave = sin(r * 64.0 - uTime * 7.0) * fall;
+          vec2 flow = vec2(sin(vUv.y * 34.0 + uTime * 2.3), cos(vUv.x * 24.0 - uTime * 1.9)) * 0.006 * fall;
+          vec2 disp = d / (r + 1e-4) * wave * 0.014 / vec2(uAspect, 1.0) + flow;
+          vec2 ca = (d / (r + 1e-4)) * 0.006 * fall / vec2(uAspect, 1.0);
+          vec4 c = ink(s + disp, band);
+          vec4 cr = ink(s + disp + ca, band);
+          vec4 cb = ink(s + disp - ca, band);
+          return vec4(cr.r, c.g, cb.b, max(c.a, max(cr.a, cb.a)));
+        }
         void main() {
           float y = 1.0 - vUv.y;
           vec2 uv = vUv;
-          float a = 0.0;
           float r1 = clamp(uReveal * 1.4, 0.0, 1.0);
           float r2 = clamp(uReveal * 1.4 - 0.25, 0.0, 1.0);
           r1 = 1.0 - pow(1.0 - r1, 3.0);
           r2 = 1.0 - pow(1.0 - r2, 3.0);
+          float sweep = smoothstep(0.72, 1.0, uProg * 1.5 - (vUv.x * 0.8 + 0.1) * 0.5);
           if (y >= uL1.x && y <= uL1.y) {
             float hgt = uL1.y - uL1.x;
-            vec2 s = uv + vec2(uSplit * 0.55, (1.0 - r1) * hgt);
-            float yy = 1.0 - s.y;
-            if (yy >= uL1.x && yy <= uL1.y) a = 1.0;
-            gl_FragColor = texture2D(uTex, s) * a;
+            gl_FragColor = liquid(uv + vec2(uSplit * 0.55, (1.0 - r1) * hgt), uL1) * sweep;
             return;
           }
           if (y >= uL2.x && y <= uL2.y) {
             float hgt = uL2.y - uL2.x;
-            vec2 s = uv + vec2(-uSplit * 0.55, (1.0 - r2) * hgt);
-            float yy = 1.0 - s.y;
-            if (yy >= uL2.x && yy <= uL2.y) a = 1.0;
-            gl_FragColor = texture2D(uTex, s) * a;
+            gl_FragColor = liquid(uv + vec2(-uSplit * 0.55, (1.0 - r2) * hgt), uL2) * sweep;
             return;
           }
           gl_FragColor = vec4(0.0);
@@ -203,7 +225,7 @@ export async function startOrb(state) {
   }));
   bgScene.add(sparks);
 
-  const rt = new THREE.WebGLRenderTarget(4, 4, { samples: state.lite ? 0 : 4 });
+  const rt = new THREE.WebGLRenderTarget(4, 4, { samples: state.lite ? 0 : 2 });
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
@@ -235,7 +257,7 @@ export async function startOrb(state) {
     uRip: { value: Array.from({ length: MAXR }, () => new THREE.Vector4(0, 0, 1, -99)) },
   };
   const blob = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.42, state.lite ? 40 : small ? 64 : 128),
+    new THREE.IcosahedronGeometry(1.42, state.lite ? 32 : small ? 48 : 64),
     new THREE.ShaderMaterial({
       uniforms,
       vertexShader: `
@@ -386,15 +408,97 @@ export async function startOrb(state) {
 
   const clock = new THREE.Clock();
   let scale = state.reduced ? 1 : 0.4;
+  let pour = null;
+  const startPour = () => {
+    const W = textCanvas.width, H = textCanvas.height;
+    let data;
+    try { data = tctx.getImageData(0, 0, W, H).data; } catch { return false; }
+    let filled = 0;
+    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (data[(y * W + x) * 4 + 3] > 128) filled++;
+    if (!filled) return false;
+    const want = state.lite ? 5000 : small ? 8000 : 16000;
+    const step = Math.max(1, 2 * Math.sqrt(filled / want));
+    const to = [];
+    for (let y = step / 2; y < H; y += step) {
+      for (let x = step / 2; x < W; x += step) {
+        const jx = Math.min(W - 1, Math.round(x + (Math.random() - 0.5) * step));
+        const jy = Math.min(H - 1, Math.round(y + (Math.random() - 0.5) * step));
+        if (data[(jy * W + jx) * 4 + 3] > 128) to.push((jx / W) * 2 - 1, 1 - (jy / H) * 2);
+      }
+    }
+    const n = to.length / 2;
+    const c = blob.position.clone().project(camera);
+    const edge = blob.position.clone().add(new THREE.Vector3(1.42, 0, 0)).project(camera);
+    const rx = Math.abs(edge.x - c.x) * 0.75;
+    const ry = rx * camera.aspect;
+    const from = new Float32Array(n * 2);
+    const seed = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random());
+      from[i * 2] = c.x + Math.cos(a) * r * rx;
+      from[i * 2 + 1] = c.y + Math.sin(a) * r * ry;
+      for (let k = 0; k < 4; k++) seed[i * 4 + k] = Math.random();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute("aFrom", new THREE.BufferAttribute(from, 2));
+    geo.setAttribute("aTo", new THREE.BufferAttribute(new Float32Array(to), 2));
+    geo.setAttribute("aR", new THREE.BufferAttribute(seed, 4));
+    const light = document.documentElement.dataset.theme === "light";
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uProg: ui.uProg, uTime: ui.uTime, uPx: { value: dpr }, uLight: { value: light ? 1 : 0 } },
+      transparent: true,
+      depthTest: false,
+      blending: light ? THREE.NormalBlending : THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec2 aFrom;
+        attribute vec2 aTo;
+        attribute vec4 aR;
+        uniform float uProg;
+        uniform float uTime;
+        uniform float uPx;
+        varying float vA;
+        varying float vW;
+        varying float vM;
+        void main() {
+          float delay = (aTo.x * 0.5 + 0.5) * 0.8 + aR.x * 0.2;
+          float e = clamp(uProg * 1.5 - delay * 0.5, 0.0, 1.0);
+          float k = e * e * (3.0 - 2.0 * e);
+          float m = sin(k * 3.14159);
+          vec2 dir = aTo - aFrom;
+          vec2 p = mix(aFrom, aTo, k) + vec2(-dir.y, dir.x) * m * (0.18 + aR.y * 0.3);
+          p += vec2(sin(p.y * 9.0 + uTime * 2.2 + aR.z * 6.0), cos(p.x * 7.0 - uTime * 1.7 + aR.w * 6.0)) * 0.045 * m;
+          gl_Position = vec4(p, 0.0, 1.0);
+          vA = (1.0 - smoothstep(0.9, 1.0, e)) * smoothstep(0.0, 0.06, uProg);
+          vW = aR.y;
+          vM = m;
+          gl_PointSize = (1.3 + aR.z * 1.5 + m * 1.6) * uPx;
+        }`,
+      fragmentShader: `
+        uniform float uLight;
+        varying float vA;
+        varying float vW;
+        varying float vM;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          float a = smoothstep(0.5, 0.0, d) * vA;
+          vec3 c = mix(vec3(1.0, 0.84, 0.6), vec3(0.66, 0.88, 1.0), vW) * (0.75 + vM * 0.6);
+          if (uLight > 0.5) c = mix(vec3(0.05, 0.05, 0.07), vec3(0.1, 0.3, 0.55), vM * vW);
+          gl_FragColor = vec4(c, a);
+        }`,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    bgScene.add(pts);
+    pour = { pts, geo, mat, start: performance.now() };
+    return true;
+  };
   const api = {
     reveal() {
       if (state.reduced) return;
-      const start = performance.now();
-      const tick = (now) => {
-        ui.uReveal.value = Math.min(1, (now - start) / 1500);
-        if (ui.uReveal.value < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
+      ui.uReveal.value = 1;
+      if (!startPour()) ui.uProg.value = 1;
     },
   };
   const loop = () => {
@@ -410,6 +514,22 @@ export async function startOrb(state) {
     uniforms.uEnergy.value += (pointer.energy - uniforms.uEnergy.value) * 0.1;
     uniforms.uPointer.value.set(pointer.x, pointer.y);
     sparkU.uPointer.value.set(pointer.x, pointer.y);
+    ui.uTime.value = uniforms.uTime.value;
+    const mu = ui.uMouse.value;
+    const tx = pointer.tx * 0.5 + 0.5, ty = pointer.ty * 0.5 + 0.5;
+    mu.x += (tx - mu.x) * 0.18;
+    mu.y += (ty - mu.y) * 0.18;
+    ui.uVel.value += (Math.min(1, pointer.energy * 1.6) - ui.uVel.value) * 0.12;
+    ui.uAspect.value = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    if (pour) {
+      ui.uProg.value = Math.min(1, (performance.now() - pour.start) / 2600);
+      if (ui.uProg.value >= 1) {
+        bgScene.remove(pour.pts);
+        pour.geo.dispose();
+        pour.mat.dispose();
+        pour = null;
+      }
+    }
 
     const hr = hero.getBoundingClientRect();
     const p = Math.min(1, Math.max(0, -hr.top / Math.max(1, hr.height - innerHeight)));

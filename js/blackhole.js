@@ -106,7 +106,7 @@ export function startBlackHole(state) {
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const prog = gl.createProgram();
   gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
-  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG(state.lite ? 64 : small ? 110 : 170)));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG(state.lite ? 56 : small ? 90 : 120)));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { section.classList.add("no-gl"); return; }
   gl.useProgram(prog);
@@ -119,9 +119,9 @@ export function startBlackHole(state) {
   const U = (n) => gl.getUniformLocation(prog, n);
   const u = { res: U("uRes"), time: U("uTime"), dist: U("uDist"), incl: U("uIncl"), yaw: U("uYaw"), look: U("uLook"), shift: U("uShift") };
 
-  const scale = state.lite ? 0.32 : small ? 0.5 : 0.62;
+  const scale = state.lite ? 0.3 : small ? 0.45 : 0.5;
   const resize = () => {
-    const pr = state.lite ? 1 : Math.min(devicePixelRatio, 1.5);
+    const pr = state.lite ? 1 : Math.min(devicePixelRatio, 1.25);
     canvas.width = Math.round(canvas.clientWidth * scale * pr);
     canvas.height = Math.round(canvas.clientHeight * scale * pr);
     gl.viewport(0, 0, canvas.width, canvas.height);
