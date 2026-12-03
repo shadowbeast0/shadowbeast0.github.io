@@ -249,19 +249,21 @@ function work() {
   const sec = document.querySelector(".work");
   const cases = [...sec.querySelectorAll(".case")];
   const counter = sec.querySelector("[data-work-index]");
-  const space = sec.querySelector(".work__space");
   const mq = window.matchMedia("(min-width: 1025px)");
-  const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
-  sec.addEventListener("pointermove", (e) => {
-    tilt.tx = (e.clientX / innerWidth - 0.5) * 2;
-    tilt.ty = (e.clientY / innerHeight - 0.5) * 2;
-  });
-  let active = mq.matches && !state.reduced;
+  const last = cases.length - 1;
+  const seg = (f) => {
+    const i = Math.min(last - 1, Math.max(0, Math.floor(f)));
+    const t = clamp((f - i - 0.2) / 0.62, 0, 1);
+    return { i, t: t * t * (3 - 2 * t) };
+  };
+  sec.work = { f: 0, seg };
+  let active = false;
+  let front = -1;
   const setup = () => {
     active = mq.matches && !state.reduced;
     sec.classList.toggle("is-3d", active);
-    sec.style.height = active ? `${(cases.length + 0.6) * 100}vh` : "";
-    if (!active) cases.forEach((c) => { c.style.transform = ""; c.style.opacity = ""; c.style.zIndex = ""; c.classList.remove("is-front"); });
+    sec.style.height = active ? `${last * 110 + 100}vh` : "";
+    if (!active) { cases.forEach((c) => c.classList.remove("is-front")); front = -1; }
   };
   mq.addEventListener("change", setup);
   setup();
@@ -269,29 +271,16 @@ function work() {
     requestAnimationFrame(frame);
     if (!active) return;
     const r = sec.getBoundingClientRect();
+    const target = clamp(-r.top / Math.max(1, r.height - innerHeight), 0, 1) * last;
+    const w = sec.work;
+    w.f += (target - w.f) * 0.12;
+    if (Math.abs(target - w.f) < 1e-4) w.f = target;
     if (r.bottom < 0 || r.top > innerHeight) return;
-    const p = clamp(-r.top / (r.height - innerHeight), 0, 1);
-    const f = p * (cases.length - 1);
-    tilt.x += (tilt.tx - tilt.x) * 0.06;
-    tilt.y += (tilt.ty - tilt.y) * 0.06;
-    space.style.transform = `rotateY(${tilt.x * 3}deg) rotateX(${-tilt.y * 2}deg)`;
-    let front = 0;
-    cases.forEach((c, i) => {
-      const d = i - f;
-      const side = i % 2 ? 1 : -1;
-      const z = -d * 1100;
-      const x = d * 340 * side;
-      const y = d * -50;
-      const ry = d * 16 * side;
-      const rx = d * 4;
-      const op = d < 0 ? clamp(1 + d * 2.2, 0, 1) : clamp(1 - d * 0.32, 0, 1);
-      c.style.transform = `translate(-50%, -50%) translate3d(${x}px, ${y}px, ${z}px) rotateY(${ry}deg) rotateX(${rx}deg)`;
-      c.style.opacity = op.toFixed(3);
-      c.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
-      const isFront = Math.abs(d) < 0.5;
-      c.classList.toggle("is-front", isFront);
-      if (isFront) front = i;
-    });
+    const { i, t } = seg(w.f);
+    const next = t < 0.5 ? i : i + 1;
+    if (next === front) return;
+    front = next;
+    cases.forEach((c, k) => c.classList.toggle("is-front", k === front));
     counter.textContent = String(front + 1).padStart(2, "0");
   };
   requestAnimationFrame(frame);
@@ -506,7 +495,7 @@ pause();
 startAurora(state);
 const orb = startOrb(state);
 lazy(".bh", () => import("./blackhole.js").then((m) => m.startBlackHole(state)));
-lazy(".work", () => (document.querySelector(".work").classList.contains("is-3d") ? import("./warp.js").then((m) => m.startWarp(state)) : Promise.resolve()));
+lazy(".work", () => (document.querySelector(".work").classList.contains("is-3d") ? import("./morph.js").then((m) => m.startMorph(state)) : Promise.resolve()));
 lazy(".about", () => import("./eye.js").then((m) => m.startEye(state)));
 lazy(".contact", () => import("./swarm.js").then((m) => m.startSwarm(state)));
 addEventListener("load", smooth);
